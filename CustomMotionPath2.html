@@ -14,11 +14,26 @@
         }
         
         #slide-container {
+            /* Loại bỏ background-image cố định */
+            /* background-image: ...; */
             background-color: white;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
             cursor: crosshair;
             position: relative;
-            overflow: hidden;
+            /* Quan trọng: display inline-block hoặc flex để div ôm sát theo kích thước ảnh con */
+            display: inline-block; 
+            line-height: 0; /* Loại bỏ khoảng trắng thừa dưới chân ảnh */
+            max-width: 100%;
+            max-height: 80vh; /* Giới hạn chiều cao để không bị tràn màn hình */
+        }
+
+        /* Ảnh nền sẽ quyết định kích thước khung */
+        #bg-image {
+            max-width: 100%;
+            max-height: 80vh;
+            object-fit: contain;
+            user-select: none; /* Không cho bôi đen */
+            pointer-events: none; /* Chuột xuyên qua ảnh để vẽ lên div cha, hoặc chặn drag */
         }
 
         .object {
@@ -29,7 +44,7 @@
             top: 0;
             left: 0;
             box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-            z-index: 10;
+            z-index: 20; /* Tăng z-index để nổi trên ảnh */
             display: flex;
             align-items: center;
             justify-content: center;
@@ -38,8 +53,6 @@
             user-select: none;
             font-size: 1.2rem;
             will-change: transform;
-            /* Ẩn vật thể lúc mới tạo cho đến khi vẽ xong để tránh rối mắt */
-            /* Hoặc hiện luôn cũng được, ở đây ta hiện luôn để biết điểm bắt đầu */
         }
 
         /* Battle Effect: Crossed Swords */
@@ -76,18 +89,19 @@
             width: 100%;
             height: 100%;
             pointer-events: none;
-            z-index: 5;
+            z-index: 10; /* Nằm trên ảnh nền */
         }
 
         /* Style cho đường đang vẽ hoặc đã vẽ */
         path {
             fill: none;
             stroke: #3b82f6;
-            stroke-width: 2;
+            stroke-width: 3; /* Tăng độ dày để dễ nhìn trên nền ảnh */
             stroke-dasharray: 5, 5;
             stroke-linecap: round;
             stroke-linejoin: round;
-            opacity: 0.7;
+            opacity: 0.8;
+            filter: drop-shadow(0 1px 2px rgba(0,0,0,0.5)); /* Thêm bóng đổ cho đường vẽ rõ hơn */
         }
 
         /* Đường đang vẽ đậm hơn chút */
@@ -99,6 +113,14 @@
         .controls {
             background: white;
             border-bottom: 1px solid #d1d5db;
+        }
+        
+        /* Layer chứa các object cần phủ kín toàn bộ slide container */
+        #objects-layer {
+            position: absolute;
+            inset: 0;
+            z-index: 20;
+            pointer-events: none; /* Để chuột đi xuyên qua lớp object xuống canvas vẽ */
         }
     </style>
 </head>
@@ -140,13 +162,18 @@
     </div>
 
     <!-- Workspace -->
-    <div class="flex-1 bg-gray-100 flex items-center justify-center p-8">
-        <div id="slide-container" class="w-full max-w-4xl aspect-video bg-white relative rounded-lg">
+    <div class="flex-1 bg-gray-100 flex items-center justify-center p-8 overflow-auto">
+        <!-- Khung chứa: Kích thước sẽ do thẻ img bên trong quyết định -->
+        <div id="slide-container" class="rounded-lg">
             
-            <div id="instruction" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-50 select-none">
-                <div class="text-center text-gray-400">
-                    <i class="fa-solid fa-pen-nib text-4xl mb-2"></i>
-                    <p>Mỗi lần vẽ một đường -> Tạo một nhân vật mới<br>Hãy vẽ 2 đường cắt nhau!</p>
+            <!-- Ảnh nền: Load xong mới hiện ra kích thước thật -->
+            <img id="bg-image" src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/26/Ancient_Egypt_and_Mesopotamia_c._1450_BC.png/250px-Ancient_Egypt_and_Mesopotamia_c._1450_BC.png" alt="Game Background" draggable="false">
+
+            <div id="instruction" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-80 select-none z-30">
+                <div class="text-center text-gray-800 bg-white/70 p-4 rounded-xl backdrop-blur-sm border border-gray-300 shadow-lg">
+                    <i class="fa-solid fa-pen-nib text-4xl mb-2 text-blue-600"></i>
+                    <p class="font-bold">Vẽ trực tiếp lên bản đồ!</p>
+                    <p class="text-sm">Vẽ 2 đường cắt nhau để tạo trận chiến</p>
                 </div>
             </div>
 
@@ -190,11 +217,23 @@
         slide.addEventListener('mousedown', startDrawing);
         window.addEventListener('mousemove', draw);
         window.addEventListener('mouseup', endDrawing);
-        slide.addEventListener('touchstart', (e) => startDrawing(e.touches[0]));
+        
+        // Touch events
+        slide.addEventListener('touchstart', (e) => {
+            // Prevent scrolling when touching the canvas
+            if(e.target.closest('#slide-container')) {
+                e.preventDefault();
+                startDrawing(e.touches[0]);
+            }
+        }, {passive: false});
+
         window.addEventListener('touchmove', (e) => {
-            if(isDrawing) e.preventDefault(); 
-            draw(e.touches[0]);
-        });
+            if(isDrawing) {
+                e.preventDefault(); 
+                draw(e.touches[0]);
+            }
+        }, {passive: false});
+        
         window.addEventListener('touchend', endDrawing);
 
         function getMousePos(evt) {
@@ -205,8 +244,8 @@
         function startDrawing(evt) {
             if (animationId) return; // Không vẽ khi đang chạy
             
-            // Nếu click vào nút xóa hoặc control thì bỏ qua (đã xử lý bởi event bubble nhưng check thêm cho chắc)
-            if (evt.target.closest('.controls')) return;
+            // Nếu click vào nút xóa hoặc control thì bỏ qua
+            if (evt.target && evt.target.closest('.controls')) return;
 
             resetAnimationState();
 
@@ -469,7 +508,7 @@
             objectsLayer.innerHTML = '';
             entities = [];
             idCounter = 0;
-            instruction.style.opacity = '0.5';
+            instruction.style.opacity = '0.8';
             updateCount();
             btnPlay.disabled = true;
         }

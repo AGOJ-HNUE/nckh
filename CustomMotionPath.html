@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô phỏng PowerPoint Custom Motion Path</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #e5e7eb; /* Powerpoint gray bg */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden; /* Prevent scroll when drawing */
+        }
+        
+        #slide-container {
+            background-color: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            cursor: crosshair;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .object {
+            width: 50px;
+            height: 50px;
+            background: linear-gradient(135deg, #f97316, #ea580c);
+            border-radius: 8px;
+            position: absolute;
+            top: 0;
+            left: 0;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            transform: translate(50px, 50px); /* Initial position */
+            user-select: none;
+        }
+
+        /* SVG Overlay for the path */
+        #path-svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass through to container unless specific logic needed */
+            z-index: 5;
+        }
+
+        path {
+            fill: none;
+            stroke: #3b82f6; /* Blue path like PPT */
+            stroke-width: 2;
+            stroke-dasharray: 5, 5; /* Dashed line for 'motion path' look */
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        /* UI Elements */
+        .controls {
+            background: white;
+            border-bottom: 1px solid #d1d5db;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+
+    <!-- Toolbar -->
+    <div class="controls p-4 flex items-center justify-between shadow-sm z-20">
+        <div class="flex items-center gap-4">
+            <div class="flex items-center gap-2 text-orange-600 font-bold text-lg">
+                <i class="fa-solid fa-file-powerpoint"></i>
+                <span>PPT Motion Path</span>
+            </div>
+            <div class="h-6 w-px bg-gray-300 mx-2"></div>
+            
+            <!-- Play Controls -->
+            <button onclick="playAnimation()" id="btn-play" class="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded transition disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-play"></i> Chạy thử
+            </button>
+            
+            <button onclick="stopAnimation()" id="btn-stop" class="flex items-center gap-2 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded transition hidden">
+                <i class="fa-solid fa-stop"></i> Dừng
+            </button>
+
+            <button onclick="clearPath()" class="flex items-center gap-2 px-4 py-2 bg-red-100 hover:bg-red-200 text-red-600 rounded transition">
+                <i class="fa-solid fa-trash"></i> Xóa đường dẫn
+            </button>
+        </div>
+
+        <!-- Settings -->
+        <div class="flex items-center gap-4 text-sm text-gray-600">
+            <div class="flex items-center gap-2">
+                <label>Thời gian (giây):</label>
+                <input type="number" id="duration" value="2" min="0.5" step="0.5" class="w-16 p-1 border rounded text-center">
+            </div>
+            <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="loop-check" class="rounded text-blue-600">
+                <span>Lặp lại</span>
+            </label>
+        </div>
+    </div>
+
+    <!-- Workspace -->
+    <div class="flex-1 bg-gray-100 flex items-center justify-center p-8">
+        <!-- The Slide -->
+        <div id="slide-container" class="w-full max-w-4xl aspect-video bg-white relative rounded-lg">
+            
+            <!-- Instructions Overlay (fades out on interaction) -->
+            <div id="instruction" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-50 select-none">
+                <div class="text-center text-gray-400">
+                    <i class="fa-solid fa-pen-nib text-4xl mb-2"></i>
+                    <p>Nhấn giữ chuột và vẽ đường dẫn chuyển động tại đây</p>
+                </div>
+            </div>
+
+            <!-- The Object that moves -->
+            <div id="moving-object" class="object">
+                <i class="fa-solid fa-star"></i>
+            </div>
+
+            <!-- SVG Layer for drawing the path -->
+            <svg id="path-svg">
+                <path id="motion-path" d="" />
+                <!-- Start/End markers could be added here -->
+            </svg>
+            
+        </div>
+    </div>
+
+    <script>
+        // DOM Elements
+        const slide = document.getElementById('slide-container');
+        const object = document.getElementById('moving-object');
+        const pathEl = document.getElementById('motion-path');
+        const instruction = document.getElementById('instruction');
+        const btnPlay = document.getElementById('btn-play');
+        const btnStop = document.getElementById('btn-stop');
+
+        // State
+        let isDrawing = false;
+        let points = [];
+        let animationId = null;
+        let pathLength = 0;
+        let startTimestamp = null;
+        
+        // Initial Position of object
+        let initialX = 50;
+        let initialY = 50;
+        
+        // Object Dimensions (for centering)
+        const objWidth = 50;
+        const objHeight = 50;
+
+        // --- Drawing Logic ---
+
+        slide.addEventListener('mousedown', startDrawing);
+        window.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', endDrawing);
+
+        // Touch support for mobile
+        slide.addEventListener('touchstart', (e) => startDrawing(e.touches[0]));
+        window.addEventListener('touchmove', (e) => {
+            if(isDrawing) e.preventDefault(); 
+            draw(e.touches[0]);
+        });
+        window.addEventListener('touchend', endDrawing);
+
+        function getMousePos(evt) {
+            const rect = slide.getBoundingClientRect();
+            return {
+                x: evt.clientX - rect.left,
+                y: evt.clientY - rect.top
+            };
+        }
+
+        function startDrawing(evt) {
+            // Only allow drawing if not currently animating
+            if (animationId) return;
+
+            // Stop any current animation reset
+            stopAnimation();
+
+            isDrawing = true;
+            points = []; // Reset points
+            pathEl.setAttribute('d', ''); // Clear visual path
+            instruction.style.opacity = '0'; // Hide text
+
+            const pos = getMousePos(evt);
+            
+            // Logic: In PPT, if you draw a custom path, the object snaps to the start 
+            // OR travels to the start. Here, we will start the path exactly where the mouse is.
+            points.push(pos);
+            updatePathVisual();
+
+            // Optional: Move object to start of drawing immediately? 
+            // Let's wait until animation plays to move it, OR move it to start point now.
+            // For a better drawing feel, let's leave the object where it is until we play.
+        }
+
+        function draw(evt) {
+            if (!isDrawing) return;
+            const pos = getMousePos(evt);
+            points.push(pos);
+            updatePathVisual();
+        }
+
+        function endDrawing() {
+            if (!isDrawing) return;
+            isDrawing = false;
+            
+            // Smooth the path slightly (optional, but raw mouse data is fine for this demo)
+            pathLength = pathEl.getTotalLength();
+            
+            if (pathLength > 0) {
+                btnPlay.disabled = false;
+            }
+        }
+
+        function updatePathVisual() {
+            if (points.length < 2) return;
+
+            // Convert points array to SVG Path "d" string
+            // Move to first point
+            let d = `M ${points[0].x} ${points[0].y}`;
+            
+            // Line to subsequent points
+            for (let i = 1; i < points.length; i++) {
+                d += ` L ${points[i].x} ${points[i].y}`;
+            }
+
+            pathEl.setAttribute('d', d);
+        }
+
+        // --- Animation Logic ---
+
+        function playAnimation() {
+            if (points.length < 2) {
+                alert("Vui lòng vẽ một đường dẫn trước!");
+                return;
+            }
+
+            btnPlay.classList.add('hidden');
+            btnStop.classList.remove('hidden');
+
+            // Reset animation vars
+            startTimestamp = null;
+            pathLength = pathEl.getTotalLength();
+            
+            // Start the loop
+            animationId = requestAnimationFrame(step);
+        }
+
+        function step(timestamp) {
+            if (!startTimestamp) startTimestamp = timestamp;
+            
+            const durationSec = parseFloat(document.getElementById('duration').value) || 2;
+            const duration = durationSec * 1000;
+            const elapsed = timestamp - startTimestamp;
+            
+            // Calculate progress (0 to 1)
+            let progress = elapsed / duration;
+
+            if (progress > 1) {
+                const isLoop = document.getElementById('loop-check').checked;
+                if (isLoop) {
+                    startTimestamp = timestamp; // Reset time
+                    progress = 0;
+                } else {
+                    progress = 1;
+                    // Snap to end
+                    moveObjectToProgress(1);
+                    stopAnimation(false); // End naturally
+                    return;
+                }
+            }
+
+            moveObjectToProgress(progress);
+            animationId = requestAnimationFrame(step);
+        }
+
+        function moveObjectToProgress(progress) {
+            // Get x,y coordinate on the SVG path at specific length
+            const point = pathEl.getPointAtLength(progress * pathLength);
+            
+            // In PowerPoint, "Custom Path" moves the center of the object along the path.
+            // We need to subtract half the object's size to center it on the line.
+            const x = point.x - (objWidth / 2);
+            const y = point.y - (objHeight / 2);
+
+            object.style.transform = `translate(${x}px, ${y}px)`;
+        }
+
+        function stopAnimation(resetToStart = true) {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+            
+            btnPlay.classList.remove('hidden');
+            btnStop.classList.add('hidden');
+
+            if (resetToStart && points.length > 0) {
+                // If stopped manually, maybe reset to original position or start of path?
+                // Let's reset to the initial static position defined in CSS/JS var
+                object.style.transform = `translate(${initialX}px, ${initialY}px)`;
+            }
+        }
+
+        function clearPath() {
+            stopAnimation();
+            pathEl.setAttribute('d', '');
+            points = [];
+            instruction.style.opacity = '0.5';
+            
+            // Reset object position
+            object.style.transform = `translate(${initialX}px, ${initialY}px)`;
+        }
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô phỏng PowerPoint Custom Motion Path (Multi-Path)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #e5e7eb;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        
+        #slide-container {
+            background-color: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            cursor: crosshair;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .object {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            user-select: none;
+            font-size: 1.2rem;
+            will-change: transform;
+            /* Ẩn vật thể lúc mới tạo cho đến khi vẽ xong để tránh rối mắt */
+            /* Hoặc hiện luôn cũng được, ở đây ta hiện luôn để biết điểm bắt đầu */
+        }
+
+        /* Battle Effect: Crossed Swords */
+        .battle-effect {
+            position: absolute;
+            font-size: 40px;
+            z-index: 100;
+            pointer-events: none;
+            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+            animation: rumble 0.1s infinite;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 0;
+            height: 0;
+        }
+
+        .shake-object {
+            animation: rumble 0.2s infinite;
+        }
+
+        @keyframes rumble {
+            0% { transform: translate(-50%, -50%) rotate(0deg); }
+            25% { transform: translate(-52%, -48%) rotate(-3deg); }
+            50% { transform: translate(-48%, -52%) rotate(3deg); }
+            75% { transform: translate(-52%, -52%) rotate(-3deg); }
+            100% { transform: translate(-50%, -50%) rotate(0deg); }
+        }
+
+        #path-svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* Style cho đường đang vẽ hoặc đã vẽ */
+        path {
+            fill: none;
+            stroke: #3b82f6;
+            stroke-width: 2;
+            stroke-dasharray: 5, 5;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            opacity: 0.7;
+        }
+
+        /* Đường đang vẽ đậm hơn chút */
+        path.drawing {
+            stroke: #2563eb;
+            opacity: 1;
+        }
+
+        .controls {
+            background: white;
+            border-bottom: 1px solid #d1d5db;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+
+    <!-- Toolbar -->
+    <div class="controls p-4 flex items-center justify-between shadow-sm z-20">
+        <div class="flex items-center gap-4">
+            <div class="flex items-center gap-2 text-orange-600 font-bold text-lg">
+                <i class="fa-solid fa-file-powerpoint"></i>
+                <span>PPT Multi-Path</span>
+            </div>
+            <div class="h-6 w-px bg-gray-300 mx-2"></div>
+            
+            <button onclick="playAnimation()" id="btn-play" class="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded transition disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-play"></i> Chạy
+            </button>
+            
+            <button onclick="stopAnimation()" id="btn-stop" class="flex items-center gap-2 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded transition hidden">
+                <i class="fa-solid fa-stop"></i> Dừng
+            </button>
+
+            <button onclick="clearAll()" class="flex items-center gap-2 px-4 py-2 bg-red-100 hover:bg-red-200 text-red-600 rounded transition">
+                <i class="fa-solid fa-trash"></i> Xóa hết
+            </button>
+            
+            <div class="h-6 w-px bg-gray-300 mx-2"></div>
+
+            <span id="obj-count" class="text-sm text-gray-500 font-bold">0 đường dẫn</span>
+        </div>
+
+        <!-- Settings -->
+        <div class="flex items-center gap-4 text-sm text-gray-600">
+            <div class="flex items-center gap-2">
+                <label>Thời gian (s):</label>
+                <input type="number" id="duration" value="3" min="1" step="0.5" class="w-16 p-1 border rounded text-center">
+            </div>
+        </div>
+    </div>
+
+    <!-- Workspace -->
+    <div class="flex-1 bg-gray-100 flex items-center justify-center p-8">
+        <div id="slide-container" class="w-full max-w-4xl aspect-video bg-white relative rounded-lg">
+            
+            <div id="instruction" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-50 select-none">
+                <div class="text-center text-gray-400">
+                    <i class="fa-solid fa-pen-nib text-4xl mb-2"></i>
+                    <p>Mỗi lần vẽ một đường -> Tạo một nhân vật mới<br>Hãy vẽ 2 đường cắt nhau!</p>
+                </div>
+            </div>
+
+            <!-- Container for dynamic objects -->
+            <div id="objects-layer"></div>
+
+            <svg id="path-svg">
+                <!-- Group chứa các đường dẫn -->
+                <g id="paths-container"></g>
+            </svg>
+            
+        </div>
+    </div>
+
+    <script>
+        const slide = document.getElementById('slide-container');
+        const objectsLayer = document.getElementById('objects-layer');
+        const pathsContainer = document.getElementById('paths-container');
+        const instruction = document.getElementById('instruction');
+        const btnPlay = document.getElementById('btn-play');
+        const btnStop = document.getElementById('btn-stop');
+        const objCountLabel = document.getElementById('obj-count');
+
+        // State
+        let isDrawing = false;
+        let currentPoints = [];
+        let currentPathEl = null;
+        
+        let animationId = null;
+        let startTimestamp = null;
+        
+        // Dữ liệu quản lý các vật thể và đường dẫn của nó
+        // Structure: { id, objectEl, pathEl, pathLength, speedMultiplier, delay, originalIcon, progress, stopped, x, y }
+        let entities = []; 
+        let idCounter = 0;
+
+        const objSize = 40; // px
+
+        // --- Drawing Logic (Multi-Path) ---
+
+        slide.addEventListener('mousedown', startDrawing);
+        window.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', endDrawing);
+        slide.addEventListener('touchstart', (e) => startDrawing(e.touches[0]));
+        window.addEventListener('touchmove', (e) => {
+            if(isDrawing) e.preventDefault(); 
+            draw(e.touches[0]);
+        });
+        window.addEventListener('touchend', endDrawing);
+
+        function getMousePos(evt) {
+            const rect = slide.getBoundingClientRect();
+            return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+        }
+
+        function startDrawing(evt) {
+            if (animationId) return; // Không vẽ khi đang chạy
+            
+            // Nếu click vào nút xóa hoặc control thì bỏ qua (đã xử lý bởi event bubble nhưng check thêm cho chắc)
+            if (evt.target.closest('.controls')) return;
+
+            resetAnimationState();
+
+            isDrawing = true;
+            currentPoints = [];
+            instruction.style.opacity = '0';
+
+            // Tạo đường dẫn mới (Path Element)
+            currentPathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            currentPathEl.classList.add('drawing');
+            pathsContainer.appendChild(currentPathEl);
+
+            const pos = getMousePos(evt);
+            currentPoints.push(pos);
+            updateCurrentPathVisual();
+        }
+
+        function draw(evt) {
+            if (!isDrawing || !currentPathEl) return;
+            const pos = getMousePos(evt);
+            currentPoints.push(pos);
+            updateCurrentPathVisual();
+        }
+
+        function updateCurrentPathVisual() {
+            if (currentPoints.length < 2) return;
+            let d = `M ${currentPoints[0].x} ${currentPoints[0].y}`;
+            for (let i = 1; i < currentPoints.length; i++) {
+                d += ` L ${currentPoints[i].x} ${currentPoints[i].y}`;
+            }
+            currentPathEl.setAttribute('d', d);
+        }
+
+        function endDrawing() {
+            if (!isDrawing) return;
+            isDrawing = false;
+            
+            if (currentPoints.length < 2) {
+                // Nếu chỉ click điểm, xóa path rác
+                if(currentPathEl) currentPathEl.remove();
+                return;
+            }
+
+            if(currentPathEl) {
+                currentPathEl.classList.remove('drawing');
+                // Sau khi vẽ xong 1 đường, tạo ngay 1 vật thể cho đường đó
+                spawnObjectForPath(currentPathEl, currentPoints[0]);
+                btnPlay.disabled = false;
+            }
+            
+            currentPoints = [];
+            currentPathEl = null;
+        }
+
+        // --- Entity Management ---
+
+        function getRandomColor() {
+            const colors = [
+                'bg-blue-500', 'bg-green-500', 'bg-purple-500', 
+                'bg-pink-500', 'bg-yellow-500', 'bg-indigo-500', 'bg-teal-500', 'bg-orange-500'
+            ];
+            return colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        function spawnObjectForPath(pathElement, startPoint) {
+            idCounter++;
+            
+            // 1. Tạo DOM Element cho vật thể
+            const el = document.createElement('div');
+            el.className = `object ${getRandomColor()}`;
+            el.id = `entity-${idCounter}`;
+            
+            // Random icon
+            const icons = ['fa-car', 'fa-plane', 'fa-rocket', 'fa-motorcycle', 'fa-paper-plane', 'fa-shuttle-space', 'fa-crow', 'fa-dragon'];
+            const iconClass = icons[Math.floor(Math.random() * icons.length)];
+            const iconHTML = `<i class="fa-solid ${iconClass}"></i>`;
+            el.innerHTML = iconHTML;
+
+            // Đặt vị trí ban đầu ngay tại điểm đầu của đường vẽ
+            const startX = startPoint.x - (objSize / 2);
+            const startY = startPoint.y - (objSize / 2);
+            el.style.transform = `translate(${startX}px, ${startY}px)`;
+            
+            objectsLayer.appendChild(el);
+
+            // 2. Lưu vào state
+            const speedMult = 0.8 + Math.random() * 0.4; // Tốc độ ngẫu nhiên
+            
+            entities.push({
+                id: idCounter,
+                objectEl: el,
+                pathEl: pathElement,
+                pathLength: pathElement.getTotalLength(),
+                originalIcon: iconHTML,
+                speedMultiplier: speedMult,
+                delay: 0, // Multi-path thì không cần delay spawn vì mỗi đứa 1 đường
+                progress: 0,
+                stopped: false,
+                x: startPoint.x,
+                y: startPoint.y,
+                startPoint: startPoint // Lưu để reset
+            });
+
+            updateCount();
+        }
+
+        function updateCount() {
+            objCountLabel.innerText = `${entities.length} đường dẫn`;
+        }
+
+        // --- Animation Engine ---
+
+        function playAnimation() {
+            if (entities.length === 0) {
+                alert("Hãy vẽ ít nhất một đường dẫn!");
+                return;
+            }
+
+            btnPlay.classList.add('hidden');
+            btnStop.classList.remove('hidden');
+
+            startTimestamp = null;
+
+            // Clean up visual effects
+            document.querySelectorAll('.battle-effect').forEach(e => e.remove());
+
+            // Reset state trước khi chạy
+            entities.forEach(ent => {
+                ent.progress = 0;
+                ent.stopped = false;
+                ent.objectEl.innerHTML = ent.originalIcon;
+                // Cập nhật lại length phòng trường hợp resize (dù ở đây fix size)
+                ent.pathLength = ent.pathEl.getTotalLength();
+            });
+
+            animationId = requestAnimationFrame(step);
+        }
+
+        function step(timestamp) {
+            if (!startTimestamp) startTimestamp = timestamp;
+            
+            const baseDurationSec = parseFloat(document.getElementById('duration').value) || 3;
+            const baseDuration = baseDurationSec * 1000;
+            const elapsed = timestamp - startTimestamp;
+            
+            let allFinished = true;
+
+            // 1. Cập nhật vị trí từng vật thể
+            entities.forEach(ent => {
+                if (ent.stopped) return; 
+
+                // Tính toán progress dựa trên thời gian và tốc độ riêng
+                // Mỗi vật thể chạy trên đường riêng của mình
+                const myProgress = (elapsed * ent.speedMultiplier) / baseDuration;
+
+                if (myProgress < 1) {
+                    allFinished = false;
+                    ent.progress = myProgress;
+                    moveEntity(ent, myProgress);
+                } else {
+                    ent.progress = 1;
+                    moveEntity(ent, 1);
+                }
+            });
+
+            // 2. Kiểm tra va chạm
+            checkCollisions();
+
+            if (!allFinished && entities.some(e => !e.stopped)) {
+                animationId = requestAnimationFrame(step);
+            } else {
+                stopAnimation(false);
+            }
+        }
+
+        function moveEntity(ent, progress) {
+            // Lấy tọa độ trên đường dẫn RIÊNG của vật thể này
+            const point = ent.pathEl.getPointAtLength(progress * ent.pathLength);
+            
+            ent.x = point.x;
+            ent.y = point.y;
+
+            // Cập nhật DOM
+            const domX = point.x - (objSize / 2);
+            const domY = point.y - (objSize / 2);
+            ent.objectEl.style.transform = `translate(${domX}px, ${domY}px)`;
+        }
+
+        function checkCollisions() {
+            // Kiểm tra từng cặp vật thể
+            const activeEnts = entities.filter(e => !e.stopped);
+
+            for (let i = 0; i < activeEnts.length; i++) {
+                for (let j = i + 1; j < activeEnts.length; j++) {
+                    const entA = activeEnts[i];
+                    const entB = activeEnts[j];
+
+                    // Bỏ qua nếu mới bắt đầu chạy (để tránh va chạm lúc spawn nếu vẽ chồng lên nhau)
+                    if (entA.progress < 0.02 || entB.progress < 0.02) continue;
+
+                    const dx = entA.x - entB.x;
+                    const dy = entA.y - entB.y;
+                    const distance = Math.sqrt(dx*dx + dy*dy);
+
+                    // Threshold va chạm (30px)
+                    if (distance < 30) {
+                        triggerCollision(entA, entB);
+                    }
+                }
+            }
+        }
+
+        function triggerCollision(entA, entB) {
+            entA.stopped = true;
+            entB.stopped = true;
+
+            const midX = (entA.x + entB.x) / 2;
+            const midY = (entA.y + entB.y) / 2;
+
+            createBattleEffect(midX, midY);
+        }
+
+        function createBattleEffect(x, y) {
+            const el = document.createElement('div');
+            el.className = 'battle-effect';
+            el.innerText = '⚔️'; 
+            el.style.left = `${x}px`;
+            el.style.top = `${y}px`;
+            objectsLayer.appendChild(el);
+        }
+
+        function stopAnimation() {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+            btnPlay.classList.remove('hidden');
+            btnStop.classList.add('hidden');
+        }
+
+        function resetAnimationState() {
+            stopAnimation();
+            document.querySelectorAll('.battle-effect').forEach(e => e.remove());
+            
+            entities.forEach(ent => {
+                ent.progress = 0;
+                ent.stopped = false;
+                ent.objectEl.innerHTML = ent.originalIcon;
+                
+                // Đưa về vị trí đầu tiên của đường vẽ
+                const startX = ent.startPoint.x - (objSize / 2);
+                const startY = ent.startPoint.y - (objSize / 2);
+                ent.objectEl.style.transform = `translate(${startX}px, ${startY}px)`;
+            });
+        }
+
+        function clearAll() {
+            stopAnimation();
+            pathsContainer.innerHTML = '';
+            objectsLayer.innerHTML = '';
+            entities = [];
+            idCounter = 0;
+            instruction.style.opacity = '0.5';
+            updateCount();
+            btnPlay.disabled = true;
+        }
+
+    </script>
+</body>
+</html>
